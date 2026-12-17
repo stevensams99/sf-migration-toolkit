@@ -61,8 +61,13 @@ def profile_column(table: SourceTable, col: str) -> dict:
     if nonblank.str.fullmatch(r"\d\.\d+E\+\d+", case=False).any():
         flags.append("scientific notation (Excel damaged long numbers)")
     digit_ids = nonblank[nonblank.str.fullmatch(r"\d+")]
-    if not digit_ids.empty and digit_ids.str.startswith("0").any() and not digit_ids.str.startswith("0").all():
-        flags.append("mixed leading zeros (some may have been lost)")
+    if not digit_ids.empty:
+        # Only a real problem when the SAME number appears with and without its zeros ("0123" and "123"),
+        # or when zero-padded IDs have different lengths. SAP codes like "05" next to "10" are fine.
+        padded = digit_ids[digit_ids.str.startswith("0")]
+        clash = set(padded.str.lstrip("0")) & set(digit_ids[~digit_ids.str.startswith("0")])
+        if clash or (not padded.empty and padded.str.len().nunique() > 1 and padded.str.len().max() >= 4):
+            flags.append("mixed leading zeros (some may have been lost)")
     if not digit_ids.empty and digit_ids.str.len().nunique() > 1 and digit_ids.str.len().max() >= 8:
         flags.append(f"ID length varies {digit_ids.str.len().min()}-{digit_ids.str.len().max()}")
     date_kinds = {label for p, label in _DATE_PATTERNS if nonblank.str.match(p).any()}
