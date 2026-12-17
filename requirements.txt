@@ -1,0 +1,18 @@
+# core
+pandas>=2.0
+openpyxl>=3.1
+xlrd>=2.0            # legacy .xls
+charset-normalizer>=3.0
+# documents
+pdfplumber>=0.10
+python-docx>=1.0
+# media / quality
+Pillow>=10.0
+ftfy>=6.0            # fix garbled text
+rapidfuzz>=3.0       # fuzzy column/value suggestions
+# optional
+# pytesseract>=0.3   # OCR (also install Tesseract program, + 'ind' language pack)
+# pyxlsb             # .xlsb
+# odfpy              # .ods
+# pyarrow            # .parquet
+pytest>=7.0

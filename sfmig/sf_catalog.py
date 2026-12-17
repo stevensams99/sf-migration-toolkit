@@ -1,0 +1,151 @@
+"""Starter catalogue of common Employee Central import entities and fields.
+
+IMPORTANT: field IDs and mandatory flags depend on each tenant's configuration (Data Models,
+picklists, country-specific fields). Always download the real import templates from the tenant
+(Admin Center > Import Employee Data > Download Template) and put them in templates/.
+When a template is given for an entity, its header rows win over this list.
+
+Synonyms (English + Bahasa Indonesia) are used to auto-suggest source columns.
+"""
+
+# entity -> list of (sf_field, label, required, suggested_rules, synonyms)
+EC_ENTITIES = {
+    "BasicImport": [
+        ("STATUS", "Status", True, "default(active)", ["status", "status karyawan", "aktif"]),
+        ("USERID", "User ID", True, "clean_text", ["employee id", "emp id", "nip", "nik karyawan", "id karyawan",
+                                                    "no induk", "nomor induk", "employee number", "user id", "personnel number"]),
+        ("USERNAME", "Username", True, "clean_text", ["username", "user name", "login"]),
+        ("FIRSTNAME", "First Name", True, "clean_text | strip_titles | title | name_part(first)",
+         ["first name", "nama depan", "given name", "nama lengkap", "full name", "nama"]),
+        ("LASTNAME", "Last Name", True, "clean_text | strip_titles | title | name_part(last, mononym=duplicate)",
+         ["last name", "nama belakang", "surname", "family name", "nama lengkap", "full name", "nama"]),
+        ("MI", "Middle Name", False, "clean_text | title | name_part(middle)", ["middle name", "nama tengah"]),
+        ("GENDER", "Gender", False, "clean_text | map(gender)", ["gender", "jenis kelamin", "sex", "jk", "l/p"]),
+        ("EMAIL", "Email", False, "email", ["email", "e-mail", "email kantor", "work email", "surel"]),
+        ("MANAGER", "Manager", False, "clean_text", ["manager", "atasan", "supervisor", "atasan langsung",
+                                                     "manager id", "nip atasan", "reports to"]),
+        ("HR", "HR", False, "clean_text", ["hr", "hr manager", "hrbp"]),
+        ("DEPARTMENT", "Department", False, "clean_text | map(department)", ["department", "departemen", "dept", "bagian"]),
+        ("TIMEZONE", "Timezone", False, "default(Asia/Jakarta)", ["timezone", "time zone", "zona waktu"]),
+    ],
+    "Biographical": [
+        ("user-id", "User ID", True, "clean_text", ["employee id", "nip", "id karyawan", "no induk", "user id"]),
+        ("person-id-external", "Person ID", True, "clean_text", ["person id", "employee id", "nip", "id karyawan"]),
+        ("date-of-birth", "Date Of Birth", False, "date", ["date of birth", "dob", "tanggal lahir", "tgl lahir", "birth date"]),
+        ("place-of-birth", "Place Of Birth", False, "clean_text | title", ["place of birth", "tempat lahir", "birth place"]),
+        ("country-of-birth", "Country Of Birth", False, "clean_text | map(country)", ["country of birth", "negara lahir"]),
+    ],
+    "PersonalInfo": [
+        ("person-id-external", "Person ID", True, "clean_text", ["person id", "employee id", "nip", "id karyawan"]),
+        ("start-date", "Event Date", True, "date", ["hire date", "tanggal masuk", "tgl masuk", "join date", "start date"]),
+        ("first-name", "First Name", True, "clean_text | strip_titles | title | name_part(first)",
+         ["first name", "nama depan", "nama lengkap", "full name", "nama"]),
+        ("last-name", "Last Name", True, "clean_text | strip_titles | title | name_part(last)",
+         ["last name", "nama belakang", "nama lengkap", "full name", "nama"]),
+        ("middle-name", "Middle Name", False, "clean_text | title | name_part(middle)", ["middle name", "nama tengah"]),
+        ("gender", "Gender", False, "clean_text | map(gender)", ["gender", "jenis kelamin", "sex", "jk"]),
+        ("marital-status", "Marital Status", False, "clean_text | map(marital)",
+         ["marital status", "status perkawinan", "status nikah", "status pernikahan"]),
+        ("nationality", "Nationality", False, "clean_text | map(country)", ["nationality", "kewarganegaraan", "warga negara"]),
+        ("religion", "Religion", False, "clean_text | map(religion)", ["religion", "agama"]),
+    ],
+    "EmploymentInfo": [
+        ("person-id-external", "Person ID", True, "clean_text", ["person id", "employee id", "nip", "id karyawan"]),
+        ("user-id", "User ID", True, "clean_text", ["employee id", "nip", "id karyawan", "user id"]),
+        ("start-date", "Hire Date", True, "date", ["hire date", "tanggal masuk", "tgl masuk", "join date", "tmt"]),
+        ("originalStartDate", "Original Start Date", False, "date", ["original start date", "tanggal masuk pertama"]),
+        ("seniorityDate", "Seniority Date", False, "date", ["seniority date", "tanggal senioritas"]),
+    ],
+    "JobInfo": [
+        ("user-id", "User ID", True, "clean_text", ["employee id", "nip", "id karyawan", "user id"]),
+        ("start-date", "Event Date", True, "date", ["effective date", "start date", "tanggal efektif", "tmt", "tanggal masuk"]),
+        ("seq-number", "Sequence Number", False, "default(1)", ["seq", "sequence"]),
+        ("event-reason", "Event Reason", True, "clean_text | map(event_reason)", ["event reason", "alasan", "reason", "jenis mutasi"]),
+        ("company", "Company", True, "clean_text | map(company)", ["company", "perusahaan", "pt", "legal entity", "entitas"]),
+        ("business-unit", "Business Unit", False, "clean_text | map(business_unit)", ["business unit", "unit bisnis", "bu"]),
+        ("division", "Division", False, "clean_text | map(division)", ["division", "divisi"]),
+        ("department", "Department", False, "clean_text | map(department)", ["department", "departemen", "dept", "bagian"]),
+        ("location", "Location", True, "clean_text | map(location)", ["location", "lokasi", "work location", "kantor", "cabang"]),
+        ("job-code", "Job Classification", False, "clean_text | map(job_code)", ["job code", "position", "jabatan", "job title", "posisi"]),
+        ("manager-id", "Supervisor", False, "clean_text | default(NO_MANAGER)", ["manager", "atasan", "supervisor", "nip atasan"]),
+        ("employee-class", "Employee Class", False, "clean_text | map(employee_class)",
+         ["employee class", "status kepegawaian", "tipe karyawan", "employment type", "jenis karyawan"]),
+        ("timezone", "Timezone", False, "default(Asia/Jakarta)", ["timezone", "zona waktu"]),
+        ("standard-hours", "Standard Weekly Hours", False, "number", ["standard hours", "jam kerja"]),
+        ("pay-grade", "Pay Grade", False, "clean_text | map(pay_grade)", ["grade", "golongan", "pay grade", "level"]),
+        ("cost-center", "Cost Center", False, "clean_text", ["cost center", "cost centre", "pusat biaya"]),
+    ],
+    "CompInfo": [
+        ("user-id", "User ID", True, "clean_text", ["employee id", "nip", "id karyawan"]),
+        ("start-date", "Event Date", True, "date", ["effective date", "tanggal efektif", "tanggal masuk"]),
+        ("event-reason", "Event Reason", True, "clean_text | map(event_reason)", ["event reason", "alasan"]),
+        ("pay-group", "Pay Group", False, "clean_text | map(pay_group)", ["pay group", "payroll group", "grup gaji"]),
+    ],
+    "PayComponentRecurring": [
+        ("user-id", "User ID", True, "clean_text", ["employee id", "nip", "id karyawan"]),
+        ("start-date", "Event Date", True, "date", ["effective date", "tanggal efektif"]),
+        ("pay-component", "Pay Component", True, "clean_text | map(pay_component)", ["pay component", "komponen gaji"]),
+        ("paycompvalue", "Amount", True, "number(decimals=2, min=0)", ["salary", "gaji", "gaji pokok", "basic salary", "amount", "nominal"]),
+        ("currency-code", "Currency", True, "default(IDR)", ["currency", "mata uang"]),
+        ("frequency", "Frequency", True, "default(MON)", ["frequency", "frekuensi"]),
+    ],
+    "Email": [
+        ("person-id-external", "Person ID", True, "clean_text", ["employee id", "nip", "id karyawan"]),
+        ("email-type", "Email Type", True, "default(B)", ["email type"]),
+        ("email-address", "Email Address", True, "email", ["email", "e-mail", "email kantor"]),
+        ("isPrimary", "Is Primary", True, "default(Yes)", ["primary"]),
+    ],
+    "Phone": [
+        ("person-id-external", "Person ID", True, "clean_text", ["employee id", "nip", "id karyawan"]),
+        ("phone-type", "Phone Type", True, "default(C)", ["phone type"]),
+        ("phone-number", "Phone Number", True, "phone(format=local)", ["phone", "mobile", "no hp", "hp", "no telp",
+                                                                       "telepon", "handphone", "nomor hp"]),
+        ("country-code", "Country Code", False, "default(62)", ["country code"]),
+        ("isPrimary", "Is Primary", True, "default(Yes)", ["primary"]),
+    ],
+    "NationalID": [
+        ("person-id-external", "Person ID", True, "clean_text", ["employee id", "nip", "id karyawan"]),
+        ("country", "Country", True, "default(IDN)", ["country"]),
+        ("card-type", "National Id Card Type", True, "default(KTP)", ["id type", "jenis identitas"]),
+        ("national-id", "National Id", True, "nik", ["nik", "ktp", "no ktp", "nomor ktp", "national id", "nik ktp"]),
+        ("is-primary", "Is Primary", True, "default(Yes)", ["primary"]),
+    ],
+    "Address": [
+        ("person-id-external", "Person ID", True, "clean_text", ["employee id", "nip", "id karyawan"]),
+        ("start-date", "Event Date", True, "date", ["tanggal masuk", "hire date"]),
+        ("address-type", "Address Type", True, "default(home)", ["address type"]),
+        ("country", "Country", True, "default(IDN)", ["country", "negara"]),
+        ("address1", "Address 1", False, "clean_text | truncate(256)", ["address", "alamat", "alamat rumah", "alamat ktp"]),
+        ("city", "City", False, "clean_text | title", ["city", "kota", "kabupaten", "kota/kabupaten"]),
+        ("zip-code", "Postal Code", False, "digits_only | regex('\\d{5}', severity=WARNING)", ["zip", "postal code", "kode pos"]),
+    ],
+    "EmergencyContact": [
+        ("person-id-external", "Person ID", True, "clean_text", ["employee id", "nip", "id karyawan"]),
+        ("name", "Name", True, "clean_text | title", ["emergency contact", "kontak darurat", "nama kontak darurat"]),
+        ("relationship", "Relationship", True, "clean_text | map(relationship)", ["relationship", "hubungan"]),
+        ("phone", "Phone", False, "phone(format=local)", ["emergency phone", "telp darurat", "no hp darurat"]),
+        ("primary_flag", "Primary", True, "default(Y)", ["primary"]),
+    ],
+}
+
+# Starter value maps (source values seen in Indonesian HR data -> example SF codes).
+# Replace targets with the external codes of YOUR tenant's picklists.
+STARTER_VALUE_MAPS = [
+    ("gender", "L", "M"), ("gender", "Laki-laki", "M"), ("gender", "Laki Laki", "M"), ("gender", "Pria", "M"),
+    ("gender", "Male", "M"), ("gender", "M", "M"), ("gender", "P", "F"), ("gender", "Perempuan", "F"),
+    ("gender", "Wanita", "F"), ("gender", "Female", "F"), ("gender", "F", "F"), ("gender", "W", "F"),
+    ("marital", "Kawin", "M"), ("marital", "Menikah", "M"), ("marital", "Married", "M"), ("marital", "K", "M"),
+    ("marital", "Belum Kawin", "S"), ("marital", "Lajang", "S"), ("marital", "Single", "S"), ("marital", "TK", "S"),
+    ("marital", "Cerai Hidup", "D"), ("marital", "Divorced", "D"), ("marital", "Cerai Mati", "W"), ("marital", "Widowed", "W"),
+    ("country", "Indonesia", "IDN"), ("country", "WNI", "IDN"), ("country", "INA", "IDN"), ("country", "ID", "IDN"),
+    ("country", "IDN", "IDN"), ("country", "Malaysia", "MYS"), ("country", "Singapore", "SGP"), ("country", "Singapura", "SGP"),
+    ("religion", "Islam", "ISL"), ("religion", "Muslim", "ISL"), ("religion", "Kristen", "PRO"),
+    ("religion", "Protestan", "PRO"), ("religion", "Katolik", "CAT"), ("religion", "Katholik", "CAT"),
+    ("religion", "Hindu", "HIN"), ("religion", "Buddha", "BUD"), ("religion", "Budha", "BUD"), ("religion", "Konghucu", "CON"),
+    ("event_reason", "Hire", "HIREHIRE"), ("event_reason", "New Hire", "HIREHIRE"), ("event_reason", "Masuk", "HIREHIRE"),
+    ("employee_class", "Tetap", "PERM"), ("employee_class", "Permanent", "PERM"), ("employee_class", "PKWTT", "PERM"),
+    ("employee_class", "Kontrak", "CONT"), ("employee_class", "PKWT", "CONT"), ("employee_class", "Contract", "CONT"),
+    ("employee_class", "Magang", "INTERN"), ("employee_class", "Intern", "INTERN"),
+    ("relationship", "Suami", "SPOUSE"), ("relationship", "Istri", "SPOUSE"), ("relationship", "Ayah", "FATHER"),
+    ("relationship", "Ibu", "MOTHER"), ("relationship", "Anak", "CHILD"), ("relationship", "Saudara", "SIBLING"),
+]

@@ -1,0 +1,6 @@
+Put the CSV import templates downloaded from the SuccessFactors tenant here
+(Admin Center > Import Employee Data > select entity > Download Template).
+
+Then write the file name in mapping.xlsx > Entities > template (e.g. JobInfo_template.csv).
+The template's first row (field IDs) and second row (labels) decide the output column order.
+Fields you mapped that are not in the template are reported as warnings.
