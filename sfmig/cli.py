@@ -46,6 +46,22 @@ def cmd_init(args):
     print("Next: review Entities / FieldMap / ValueMaps, then run:  python -m sfmig run --mapping", args.out)
 
 
+def cmd_init_templates(args):
+    from .pipeline import init_from_templates, setup_logging
+    setup_logging(os.path.dirname(os.path.abspath(args.out)) or ".", args.verbose)
+    tdir = os.path.abspath(args.templates)
+    rel = os.path.relpath(tdir, os.path.dirname(os.path.abspath(args.out)))
+    print("Mapping workbook:", init_from_templates(_inputs(args), tdir, args.out, rel))
+
+
+def cmd_compare(args):
+    from .pipeline import compare_done
+    r = compare_done(args.done, args.output, args.out, args.key)
+    print(f"Matched {r['matched_rows']} rows on '{r['key']}' ({r['only_in_done']} only in the Done file, "
+          f"{r['only_in_tool']} only in the tool output); {r['fields_with_differences']} fields differ.")
+    print("Report:", r["report"])
+
+
 def cmd_run(args):
     from .pipeline import run
     res = run(_inputs(args), args.mapping, args.out)
@@ -142,6 +158,19 @@ def main(argv=None):
     sp.add_argument("--out", default="mapping.xlsx")
     sp.add_argument("--entities", help="Comma list, e.g. BasicImport,PersonalInfo,JobInfo (default: all)")
     sp.set_defaults(func=cmd_init)
+
+    sp = sub.add_parser("init-from-templates", help="Create the mapping from the client's SF templates + SAP extracts")
+    common(sp)
+    sp.add_argument("--templates", required=True, help="Folder with the client's SF templates (.xlsx)")
+    sp.add_argument("--out", default="mapping.xlsx")
+    sp.set_defaults(func=cmd_init_templates)
+
+    sp = sub.add_parser("compare", help="Compare a manually filled ('Done') template with a tool output file")
+    sp.add_argument("done")
+    sp.add_argument("output", help="Tool output CSV (sf_load_files/...)")
+    sp.add_argument("--out", default="compare_report.xlsx")
+    sp.add_argument("--key", default=None)
+    sp.set_defaults(func=cmd_compare)
 
     sp = sub.add_parser("run", help="Clean, validate and export SF load files")
     common(sp)

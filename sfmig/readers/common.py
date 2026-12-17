@@ -122,6 +122,36 @@ def clean_column_names(names: Iterable[Any]) -> List[str]:
     return out
 
 
+_SF_ID = re.compile(r"^[\[\]A-Za-z_][\w.\-\[\]#]*$")
+
+
+def looks_sf_template(rows: List[List[str]]) -> bool:
+    """Row 1 = SF technical field IDs (user-id, personInfo.person-id-external, USERID, [OPERATOR]...) and
+    row 2 = human labels. Then row 2 is not data."""
+    if len(rows) < 2:
+        return False
+    r1 = [str(c).strip() for c in rows[0] if str(c).strip()]
+    r2 = [str(c).strip() for c in rows[1] if str(c).strip()]
+    if len(r1) < 3 or not r2:
+        return False
+    idlike = sum(bool(_SF_ID.match(c)) for c in r1) / len(r1)
+    techy = sum(bool(re.search(r"[a-z]-[a-z]|\.|^[A-Z_]{4,}$|^\[|[a-z][A-Z]", c)) for c in r1) / len(r1)
+    labelish = sum(bool(re.search(r"\s", c)) for c in r2) / len(r2)
+    return idlike >= 0.9 and techy >= 0.5 and labelish >= 0.3
+
+
+def sf_template_rows(rows: List[List[str]]) -> List[List[str]]:
+    """Merge row 1 (IDs) and row 2 (labels) into one header: the field ID, or the label for helper columns.
+    Template sample rows (000001, 20250001, '(if any)') are dropped."""
+    width = max(len(r) for r in rows)
+    r1 = list(rows[0]) + [""] * (width - len(rows[0]))
+    r2 = list(rows[1]) + [""] * (width - len(rows[1]))
+    header = [a.strip() or b.strip() for a, b in zip(r1, r2)]
+    ex = re.compile(r"^(0{4,}1|0*2025000[1-9]|5000x+|\(if any\))$", re.I)
+    body = [r for r in rows[2:] if not any(ex.match(str(v).strip()) for v in r[:12] if str(v).strip())]
+    return [header] + body
+
+
 def rows_to_frame(rows: List[List[str]], source_path: str, sheet: str,
                   header_row: Optional[int] = None, row_offset: int = 1,
                   no_header: bool = False) -> tuple[pd.DataFrame, dict]:

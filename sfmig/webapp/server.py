@@ -49,7 +49,7 @@ def _safe_name(s: str) -> str:
 
 def project_dir(name: str) -> str:
     d = os.path.join(WORK_ROOT, _safe_name(name))
-    for sub in ("input", "mapping", "output"):
+    for sub in ("input", "templates", "mapping", "output"):
         os.makedirs(os.path.join(d, sub), exist_ok=True)
     return d
 
@@ -167,17 +167,79 @@ def task_run(pdir: str, opts: dict) -> dict:
     mp = active_mapping(pdir)
     if not mp:
         raise FileNotFoundError("No mapping workbook yet - create or upload one in step 3")
-    res = run([os.path.join(pdir, "input")], mp, os.path.join(pdir, "output"))
+    res = run([os.path.join(pdir, "input"), os.path.join(pdir, "templates")], mp, os.path.join(pdir, "output"))
     x = pd.read_excel(res["report"], sheet_name=None, dtype=str, keep_default_na=False)
     summary = x["Summary"].to_dict("records")
     counts = x["IssueCounts"].head(15).to_dict("records") if "IssueCounts" in x and not x["IssueCounts"].empty else []
     issues = x["DataIssueLog"].head(200).to_dict("records") if "DataIssueLog" in x else []
     load_files = [_rel(pdir, os.path.join(res["load_dir"], f)) for f in sorted(os.listdir(res["load_dir"]))] \
         if os.path.isdir(res["load_dir"]) else []
-    return {"run_dir": _rel(pdir, res["run_dir"]), "report": _rel(pdir, res["report"]),
+    cov = x["Coverage"].to_dict("records") if "Coverage" in x else []
+    return {"coverage": cov, "load_pack": _rel(pdir, res["load_pack"]) if res.get("load_pack") else None,
+            "run_dir": _rel(pdir, res["run_dir"]), "report": _rel(pdir, res["report"]),
             "media": _rel(pdir, res["media"]) if res.get("media") else None,
             "load_dir": _rel(pdir, res["load_dir"]), "load_files": load_files, "summary": summary,
             "issue_counts": counts, "issues": issues, "mapping_used": os.path.basename(mp)}
+
+
+def list_templates(pdir: str) -> list:
+    from ..presets.ecc import classify_template
+    from ..templates import find_templates, load_template
+    out = []
+    for p in find_templates(os.path.join(pdir, "templates")):
+        try:
+            t = load_template(p)
+            out.append({"file": os.path.basename(p), "kind": classify_template(t), "fields": len(t.columns),
+                        "repeated_ids": sum("#" in c.key for c in t.columns), "helper_columns": len(t.helper_columns),
+                        "picklists": len(t.picklists), "example_rows": t.example_rows, "data_rows": t.data_rows,
+                        "done_file": os.path.basename(p).lower().startswith("done")})
+        except Exception as e:  # noqa: BLE001
+            out.append({"file": os.path.basename(p), "kind": "unreadable", "error": str(e)})
+    return out
+
+
+def task_init_templates(pdir: str, opts: dict) -> dict:
+    from ..pipeline import init_from_templates
+    tdir = os.path.join(pdir, "templates")
+    if not list_templates(pdir):
+        raise FileNotFoundError("Add the client's SF templates first (step 2)")
+    target = os.path.join(pdir, "mapping", "mapping_starter.xlsx")
+    init_from_templates([os.path.join(pdir, "input")], tdir, target, "../templates")
+    import pandas as pd
+    ents = pd.read_excel(target, sheet_name="Entities", dtype=str, keep_default_na=False)
+    return {"mapping": _rel(pdir, target),
+            "entities": ents[["entity", "enabled", "kind", "record_mode", "notes"]].to_dict("records")}
+
+
+def last_run_outputs(pdir: str) -> list:
+    out = os.path.join(pdir, "output")
+    runs = sorted(d for d in os.listdir(out) if d.startswith("run_")) if os.path.isdir(out) else []
+    if not runs:
+        return []
+    ld = os.path.join(out, runs[-1], "sf_load_files")
+    return [_rel(pdir, os.path.join(ld, f)) for f in sorted(os.listdir(ld)) if f.endswith(".csv")
+            and not f.endswith("_REJECTED.csv")] if os.path.isdir(ld) else []
+
+
+def task_compare(pdir: str, opts: dict) -> dict:
+    from ..compare import write_compare_report
+    from ..pipeline import run_folder
+    done = inside(pdir, opts["done"])
+    tool = inside(pdir, opts["output"])
+    fmt = "%m/%d/%Y"
+    mp = active_mapping(pdir)
+    if mp:
+        try:
+            from ..mapping import load_settings
+            fmt = load_settings(mp).get("date_format", fmt) or fmt
+        except Exception:  # noqa: BLE001
+            pass
+    out = run_folder(os.path.join(pdir, "output"), "compare")
+    r = write_compare_report(done, tool, os.path.join(out, "compare_report.xlsx"), opts.get("key") or None, fmt)
+    import pandas as pd
+    x = pd.read_excel(r["report"], sheet_name=None, dtype=str, keep_default_na=False)
+    return {**{k: v for k, v in r.items() if k != "report"}, "report": _rel(pdir, r["report"]),
+            "by_field": x["ByField"].to_dict("records"), "differences": x["Differences"].head(300).to_dict("records")}
 
 
 def task_media(pdir: str, opts: dict) -> dict:
@@ -214,6 +276,7 @@ def task_restore(pdir: str, opts: dict) -> dict:
 
 
 TASKS = {"profile": task_profile, "init-mapping": task_init_mapping, "run": task_run,
+         "init-templates": task_init_templates, "compare": task_compare,
          "media": task_media, "restore": task_restore}
 
 
@@ -272,7 +335,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_file(inside(STATIC, u.path[len("/static/"):]), inline=True)
             if u.path == "/api/info":
                 return self._json({"version": __version__, "work_root": WORK_ROOT,
-                                   "has_samples": os.path.isdir(os.path.join(SAMPLES, "source")),
+                                   "has_samples": os.path.isdir(os.path.join(SAMPLES, "sap", "source"))
+                                   or os.path.isdir(os.path.join(SAMPLES, "source")),
                                    "projects": sorted(d for d in os.listdir(WORK_ROOT)
                                                       if os.path.isdir(os.path.join(WORK_ROOT, d)))})
             if u.path == "/api/state":
@@ -280,6 +344,7 @@ class Handler(BaseHTTPRequestHandler):
                 mp = active_mapping(pdir)
                 return self._json({"project": os.path.basename(pdir), "folder": pdir,
                                    "files": list_files(os.path.join(pdir, "input")),
+                                   "templates": list_templates(pdir), "outputs": last_run_outputs(pdir),
                                    "mapping": {"name": os.path.basename(mp), "path": _rel(pdir, mp),
                                                "modified": time.strftime("%Y-%m-%d %H:%M",
                                                                          time.localtime(os.path.getmtime(mp)))}
@@ -327,7 +392,8 @@ class Handler(BaseHTTPRequestHandler):
             pdir = project_dir(q.get("project", "default"))
             data = self._body()
             if u.path == "/api/upload":
-                target = inside(os.path.join(pdir, "input"), _clean_rel(q.get("path", "file")))
+                area = "templates" if q.get("area") == "templates" else "input"
+                target = inside(os.path.join(pdir, area), _clean_rel(q.get("path", "file")))
             elif u.path == "/api/mapping":
                 target = os.path.join(pdir, "mapping", "mapping.xlsx")
             elif u.path == "/api/restore-upload":
@@ -367,7 +433,8 @@ class Handler(BaseHTTPRequestHandler):
                 job = start_job(kind, lambda: fn(pdir, body))
                 return self._json({"job": job["id"]})
             if u.path == "/api/delete":
-                p = inside(os.path.join(pdir, "input"), body["path"])
+                area = "templates" if body.get("area") == "templates" else "input"
+                p = inside(os.path.join(pdir, area), body["path"])
                 if os.path.isdir(p):
                     shutil.rmtree(p)
                 elif os.path.exists(p):
@@ -375,7 +442,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if u.path == "/api/clear":
                 what = body.get("what", "input")
-                if what not in ("input", "output", "mapping"):
+                if what not in ("input", "templates", "output", "mapping"):
                     return self._err("Bad target")
                 shutil.rmtree(os.path.join(pdir, what), ignore_errors=True)
                 os.makedirs(os.path.join(pdir, what), exist_ok=True)
@@ -387,13 +454,7 @@ class Handler(BaseHTTPRequestHandler):
                 shutil.copy2(src, os.path.join(pdir, "mapping", "mapping.xlsx"))
                 return self._json({"ok": True})
             if u.path == "/api/samples":
-                src = os.path.join(SAMPLES, "source")
-                if not os.path.isdir(src):
-                    return self._err("Demo data not found in this installation")
-                shutil.copytree(src, os.path.join(pdir, "input"), dirs_exist_ok=True)
-                demo_map = os.path.join(SAMPLES, "mapping_demo.xlsx")
-                if os.path.exists(demo_map):
-                    _install_demo_mapping(demo_map, os.path.join(pdir, "mapping", "mapping.xlsx"))
+                load_demo(pdir)
                 return self._json({"ok": True})
             if u.path == "/api/open":
                 p = inside(pdir, body.get("path", "")) if body.get("path") else pdir
@@ -413,6 +474,22 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             log.exception("POST failed")
             return self._err(f"{type(e).__name__}: {e}", 500)
+
+
+def load_demo(pdir: str) -> None:
+    """Demo = synthetic SAP ECC extracts + SF templates (made-up people). Falls back to the old CSV demo."""
+    sap_src, sap_tpl = os.path.join(SAMPLES, "sap", "source"), os.path.join(SAMPLES, "sap", "templates")
+    if os.path.isdir(sap_src) and os.path.isdir(sap_tpl):
+        shutil.copytree(sap_src, os.path.join(pdir, "input"), dirs_exist_ok=True)
+        shutil.copytree(sap_tpl, os.path.join(pdir, "templates"), dirs_exist_ok=True)
+        return
+    src = os.path.join(SAMPLES, "source")
+    if not os.path.isdir(src):
+        raise FileNotFoundError("Demo data not found in this installation")
+    shutil.copytree(src, os.path.join(pdir, "input"), dirs_exist_ok=True)
+    demo_map = os.path.join(SAMPLES, "mapping_demo.xlsx")
+    if os.path.exists(demo_map):
+        _install_demo_mapping(demo_map, os.path.join(pdir, "mapping", "mapping.xlsx"))
 
 
 def _install_demo_mapping(src: str, dst: str) -> None:

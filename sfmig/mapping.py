@@ -37,6 +37,14 @@ DEFAULT_SETTINGS = {
     "media_key_regex": (r"^(\d+)", "Regex to pull an employee key from media file names, e.g. 12345_photo.jpg"),
     "image_max_px": ("", "Optional: downscale images to this many pixels on the longest side before Base64"),
     "ocr": ("FALSE", "TRUE = extract text from images / scanned PDFs (needs Tesseract)"),
+    "population_table": ("", "Table pattern(s) listing the ACTIVE population, e.g. Active_Employee.XLSX::Active Period"),
+    "terminated_table": ("", "Table pattern(s) listing TERMINATED employees, e.g. Non_Active_Employee.XLSX::Sheet1"),
+    "population_key": ("Personnel number", "Column holding the person key in the population tables"),
+    "include_terminated": ("FALSE", "TRUE = migrate terminated employees too (decision pending)"),
+    "as_of_date": ("", "Cut-off date for 'current' records (YYYY-MM-DD). Blank = today"),
+    "validate_picklists": ("TRUE", "Check values against the picklist sheets of the client's templates"),
+    "company_email_domains": ("", "Comma list of company e-mail domains (Business); others are Personal"),
+    "mask_pii": ("TRUE", "Mask NIK, bank account, birth date... on screen (reports keep full values)"),
     "cascade_parent": ("BasicImport", "If a user is rejected in this entity, reject that user's rows in all other "
                                       "entities too (blank = off)"),
     "max_change_rows_in_excel": ("100000", "Change log rows above this go to CSV instead of the report workbook"),
@@ -57,6 +65,37 @@ class EntitySpec:
     seq_field: str = ""
     seq_by: List[str] = field(default_factory=list)
     enabled: bool = True
+    # --- SAP / effective-dated sources (v0.3)
+    record_mode: str = "all"            # all | current | first | latest | asof
+    key_columns: List[str] = field(default_factory=list)   # source key(s), e.g. Personnel number
+    start_column: str = ""              # default: auto-detect "Start Date"/BEGDA
+    end_column: str = ""                # default: auto-detect "End Date"/ENDDA
+    population: bool = False            # keep only people in the population (Settings)
+    load_order: str = ""
+    notes: str = ""
+
+
+@dataclass
+class JoinSpec:
+    """Bring columns from another table onto each base row, by key and date (time-slice join)."""
+    entity: str
+    alias: str                          # columns arrive as "<alias>.<column>"
+    sources: List[str]
+    key_columns: List[str]              # key columns in the joined table (same order as entity.key_columns)
+    match: str = "current"              # current | first | latest | asof
+    as_of: str = ""                     # for asof: base column holding the date (default: base start date)
+    start_column: str = ""
+    end_column: str = ""
+    row_filter: str = ""
+
+
+@dataclass
+class OrgLevel:
+    level: str                          # directorate | division | department | section | orgunit ...
+    sources: List[str]
+    code_column: str
+    parent_column: str = ""
+    name_column: str = ""
 
 
 @dataclass
@@ -71,6 +110,7 @@ class FieldSpec:
     unique: bool
     max_length: Optional[int]
     chain: list = field(default_factory=list)
+    picklist: str = ""                  # "<sheet>" or "<sheet>!<code column>" in the entity's template; "-" = none
 
 
 @dataclass
@@ -82,6 +122,9 @@ class MappingConfig:
     value_maps: Dict[str, Dict[str, str]]
     checks: List[dict]
     reader_overrides: Dict[str, dict]
+    joins: Dict[str, List[JoinSpec]] = field(default_factory=dict)
+    org_levels: List[OrgLevel] = field(default_factory=list)
+    decisions: List[dict] = field(default_factory=list)
 
     @property
     def base_dir(self) -> str:
@@ -132,7 +175,11 @@ def load_mapping(path: str) -> MappingConfig:
             key_field=r.get("key_field", ""), template=r.get("template", ""), output_file=r.get("output_file", ""),
             split_by=r.get("split_by", ""), dedupe=_yes(r.get("dedupe", "Y") or "Y"),
             sort_by=_split(r.get("sort_by", "")), seq_field=r.get("seq_field", ""),
-            seq_by=_split(r.get("seq_by", "")), enabled=_yes(r.get("enabled", "Y") or "Y")))
+            seq_by=_split(r.get("seq_by", "")), enabled=_yes(r.get("enabled", "Y") or "Y"),
+            record_mode=(r.get("record_mode", "") or "all").strip().lower(),
+            key_columns=_split(r.get("key_columns", "")), start_column=r.get("start_column", "").strip(),
+            end_column=r.get("end_column", "").strip(), population=_yes(r.get("population", "")),
+            load_order=str(r.get("load_order", "")).strip(), notes=r.get("notes", "")))
 
     fields: Dict[str, List[FieldSpec]] = {}
     errors = []
@@ -143,7 +190,7 @@ def load_mapping(path: str) -> MappingConfig:
         fs = FieldSpec(entity=r["entity"].strip(), sf_field=r["sf_field"].strip(), label=r.get("label", ""),
                        source=r.get("source", ""), rules=r.get("rules", ""), default=r.get("default", ""),
                        required=_yes(r.get("required", "")), unique=_yes(r.get("unique", "")),
-                       max_length=int(float(ml)) if ml else None)
+                       max_length=int(float(ml)) if ml else None, picklist=str(r.get("picklist", "")).strip())
         try:
             fs.chain = parse_chain(fs.rules)
         except (KeyError, ValueError) as e:
@@ -176,7 +223,24 @@ def load_mapping(path: str) -> MappingConfig:
             if str(r.get(k, "")).strip():
                 o[k] = r[k] if k != "delimiter" else r[k].replace("\\t", "\t")
         overrides[f] = o
-    return MappingConfig(path, settings, entities, fields, vmaps, checks, overrides)
+    joins: Dict[str, List[JoinSpec]] = {}
+    for _, r in _sheet(xls, "Joins").iterrows():
+        if not str(r.get("entity", "")).strip() or not str(r.get("alias", "")).strip():
+            continue
+        if not _yes(r.get("enabled", "Y") or "Y"):
+            continue
+        j = JoinSpec(entity=r["entity"].strip(), alias=r["alias"].strip(), sources=_split(r.get("sources", "")),
+                     key_columns=_split(r.get("key_columns", "")), match=(r.get("match", "") or "current").strip().lower(),
+                     as_of=r.get("as_of", "").strip(), start_column=r.get("start_column", "").strip(),
+                     end_column=r.get("end_column", "").strip(), row_filter=r.get("row_filter", "").strip())
+        joins.setdefault(j.entity, []).append(j)
+    org_levels = [OrgLevel(level=r["level"].strip().lower(), sources=_split(r.get("sources", "")),
+                           code_column=r.get("code_column", "").strip(), parent_column=r.get("parent_column", "").strip(),
+                           name_column=r.get("name_column", "").strip())
+                  for _, r in _sheet(xls, "OrgLevels").iterrows() if str(r.get("level", "")).strip()]
+    decisions = [dict(r) for _, r in _sheet(xls, "Decisions").iterrows() if any(str(v).strip() for v in r.values)]
+    xls.close()
+    return MappingConfig(path, settings, entities, fields, vmaps, checks, overrides, joins, org_levels, decisions)
 
 
 # ----------------------------------------------------------------------------- skeleton generation

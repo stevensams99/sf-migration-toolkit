@@ -10,7 +10,7 @@ from typing import List
 import pandas as pd
 
 from ..models import SourceTable
-from .common import cell_to_text, looks_precision_lost, rows_to_frame
+from .common import cell_to_text, looks_precision_lost, looks_sf_template, rows_to_frame, sf_template_rows
 
 
 def _opt(options: dict, path: str, key: str, default=None):
@@ -57,8 +57,16 @@ def read_xlsx(path: str, options: dict) -> List[SourceTable]:
             rows.pop()
         if not rows:
             continue
+        sf_layout = header_row is None and looks_sf_template(rows)
+        if sf_layout:
+            rows = sf_template_rows(rows)
         df, meta = rows_to_frame(rows, path, ws.title,
-                                 header_row=(header_row - 1) if header_row else None)
+                                 header_row=0 if sf_layout else ((header_row - 1) if header_row else None))
+        if sf_layout:
+            meta["sf_template"] = True
+            meta["warnings"].append("SF template layout: row 1 = field IDs used as column names, row 2 (labels) skipped")
+            # rows_to_frame numbers rows from the merged header; real data starts on sheet row 3
+            df["_source_row"] = [r + 1 for r in df["_source_row"]]
         if precision_cells:
             meta["warnings"].append(
                 f"{len(precision_cells)} numeric cells have >15 digits and were likely truncated by Excel "

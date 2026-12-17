@@ -116,9 +116,11 @@
   <nav aria-label="Steps">
     <div class="label">Migration</div>
     <button data-go="files" class="active"><span class="num">1</span>Source files</button>
-    <button data-go="profile"><span class="num">2</span>Analyse data</button>
-    <button data-go="mapping"><span class="num">3</span>Mapping</button>
-    <button data-go="run"><span class="num">4</span>Clean &amp; export</button>
+    <button data-go="templates"><span class="num">2</span>SF templates</button>
+    <button data-go="profile"><span class="num">3</span>Analyse data</button>
+    <button data-go="mapping"><span class="num">4</span>Mapping</button>
+    <button data-go="run"><span class="num">5</span>Clean &amp; export</button>
+    <button data-go="reconcile"><span class="num">6</span>Reconcile</button>
     <div class="label">Tools</div>
     <button data-go="media"><span class="num">⇄</span>Media ↔ Base64</button>
     <button data-go="help"><span class="num">?</span>How it works</button>
@@ -148,12 +150,29 @@
           <h2 style="margin:0">Files in this project <span class="muted small" id="fileCount"></span></h2>
           <div class="row">
             <button class="btn danger" id="clearFiles">Remove all</button>
-            <button class="btn primary" data-go="profile">Next: Analyse data</button>
+            <button class="btn primary" data-go="templates">Next: SF templates</button>
           </div>
         </div>
         <div class="scroll"><table><thead><tr><th>File</th><th class="num">Size</th><th>Added</th><th></th></tr></thead>
           <tbody id="fileRows"><tr><td colspan="4" class="empty">No files yet</td></tr></tbody></table></div>
       </div>
+    </section>
+
+    <!-- 2 TEMPLATES -->
+    <section class="section" id="templates">
+      <h1>SF templates</h1>
+      <p class="lead">Add the client's SuccessFactors import templates (.xlsx): employee templates and filled foundation files. The output follows their exact columns, and values are checked against their code lists. "Done" files (filled by hand) are used in Reconcile.</p>
+      <div class="card">
+        <div class="row">
+          <button class="btn primary" id="pickTemplates">Choose template files</button>
+          <input type="file" id="templateInput" multiple accept=".xlsx,.xlsm,.csv" hidden>
+          <button class="btn primary" data-go="profile" style="margin-left:auto">Next: Analyse data</button>
+        </div>
+        <div class="progress" id="tplProg"><div class="bar"><i></i></div><div class="small muted" id="tplText"></div></div>
+      </div>
+      <div class="card"><h2>Templates <span class="muted small" id="tplCount"></span></h2>
+        <div class="scroll"><table><thead><tr><th>File</th><th>Recognised as</th><th class="num">Fields</th><th class="num">Repeated IDs</th><th class="num">Code lists</th><th class="num">Example rows</th><th class="num">Filled rows</th><th></th></tr></thead>
+        <tbody id="tplRows"><tr><td colspan="8" class="empty">No templates yet</td></tr></tbody></table></div></div>
     </section>
 
     <!-- 2 PROFILE -->
@@ -188,7 +207,15 @@
         <div id="mapState" class="muted">No mapping yet.</div>
       </div>
       <div class="card">
-        <h2>A. Create a starter mapping from your files</h2>
+        <h2>A. Create the mapping from the client's SF templates (recommended)</h2>
+        <p class="muted small" style="margin-top:-6px">One entity per template, SAP sources joined by personnel number, current / hire records, code lists from the templates, org hierarchy and manager derivation. Entities still waiting for data are switched off.</p>
+        <div class="row"><button class="btn primary" id="makeFromTpl">Create mapping from templates</button><span id="tplLinks" class="row"></span></div>
+        <div class="progress" id="mapTplProg"><div class="bar"><i></i></div></div>
+        <div id="mapTplMsg"></div>
+        <div class="scroll" id="tplEntWrap" hidden style="margin-top:12px"><table><thead><tr><th>Entity</th><th>On</th><th>Type</th><th>Record</th><th>Notes</th></tr></thead><tbody id="tplEnt"></tbody></table></div>
+      </div>
+      <div class="card">
+        <h2>C. Generic starter mapping (no client templates)</h2>
         <p class="muted small" style="margin-top:-6px">Source columns are suggested automatically. English and Bahasa Indonesia column names are recognised.</p>
         <div class="checks" id="entityChecks"></div>
         <div class="row">
@@ -234,10 +261,31 @@
             <th class="num">Ready to load</th><th class="num">Held back</th><th class="num">Errors</th><th class="num">Warnings</th><th>Status</th></tr></thead>
             <tbody id="runSummary"></tbody></table></div></div>
         <div class="card files"><h2>SF import files</h2><div id="loadFiles" class="small"></div></div>
+        <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Coverage: is every employee in every file?</h2><span id="packLink"></span></div>
+          <div class="scroll"><table><thead><tr><th>Entity</th><th class="num">Population</th><th class="num">In output</th><th class="num">Held back</th><th class="num">Missing</th><th class="num">Not in population</th><th class="num">Coverage %</th><th>Missing (sample)</th></tr></thead><tbody id="covRows"></tbody></table></div></div>
         <div class="card"><h2>Data issues to resolve <span class="muted small" id="issueCount"></span></h2>
           <p class="muted small" style="margin-top:-6px">This is the full list in <b>run_report.xlsx → DataIssueLog</b>. It has columns for the client to fill in decisions and corrected values.</p>
           <div class="scroll"><table><thead><tr><th>Severity</th><th>Entity</th><th>Field</th><th>Key</th><th>Problem</th><th>Value</th><th>Source</th></tr></thead>
             <tbody id="runIssues"></tbody></table></div></div>
+      </div>
+    </section>
+
+    <!-- RECONCILE -->
+    <section class="section" id="reconcile">
+      <h1>Reconcile</h1>
+      <p class="lead">Compare a template your team filled by hand ("Done" file) with the tool's output, cell by cell, matched on the employee ID.</p>
+      <div class="card">
+        <div class="kv" style="grid-template-columns:180px 1fr;align-items:center">
+          <div>Done file</div><div><select id="doneSel" style="width:100%;height:34px"></select></div>
+          <div>Tool output (latest run)</div><div><select id="outSel" style="width:100%;height:34px"></select></div>
+        </div>
+        <div class="row" style="margin-top:12px"><button class="btn primary" id="runCompare">Compare</button><span id="cmpLink"></span></div>
+        <div class="progress" id="cmpProg"><div class="bar"><i></i></div></div>
+        <div id="cmpMsg"></div>
+      </div>
+      <div id="cmpResult" hidden>
+        <div class="card"><h2>By field</h2><div class="scroll"><table><thead><tr><th>Field</th><th class="num">Same</th><th class="num">Different</th><th class="num">Only in Done</th><th class="num">Only in tool</th><th class="num">Match %</th></tr></thead><tbody id="cmpFields"></tbody></table></div></div>
+        <div class="card"><h2>Differences (first 300)</h2><div class="scroll"><table><thead><tr><th>Key</th><th>Field</th><th>Done value</th><th>Tool value</th><th>Type</th></tr></thead><tbody id="cmpDiffs"></tbody></table></div></div>
       </div>
     </section>
 
@@ -277,14 +325,19 @@
       <h1>How it works</h1>
       <div class="card">
         <ol class="steps">
-          <li><b>Source files</b>: add everything the client sent. Mixed formats are fine.</li>
+          <li><b>Source files</b>: add the client's extracts (SAP ECC infotypes, Excel, CSV…).</li>
+          <li><b>SF templates</b>: add the client's SF import templates and filled foundation files.</li>
           <li><b>Analyse data</b>: review the problems found before writing any rules.</li>
-          <li><b>Mapping</b>: create the starter workbook, adjust it in Excel, then upload it.</li>
-          <li><b>Clean &amp; export</b>: download the SF import files, plus <i>run_report.xlsx</i> for the client.</li>
+          <li><b>Mapping</b>: create it from the templates, review it in Excel, then use it.</li>
+          <li><b>Clean &amp; export</b>: SF import files, <i>run_report.xlsx</i> (coverage, issues) and a numbered load pack.</li>
+          <li><b>Reconcile</b>: compare your team's "Done" files with the tool's output.</li>
           <li>When the client sends corrected files, replace them in step 1 and run again. Every run is kept in its own dated folder.</li>
         </ol>
         <p class="muted small">Try it first with <b>Load demo data</b> in step 1. It adds messy example HR data and a ready-made mapping.</p>
       </div>
+      <div class="card"><h2>Privacy on screen</h2>
+        <label class="row small" style="gap:8px"><input type="checkbox" id="showPii"> Show personal data on screen (NIK, birth dates, account numbers…)</label>
+        <p class="muted small">Off by default so screens can be shared. Reports and output files always contain the full values.</p></div>
       <div class="card"><h2>About</h2><div class="kv" id="about"></div></div>
       <div class="card"><h2>Stop the application</h2>
         <p class="muted small" style="margin-top:-6px">Closing the browser tab does not stop the tool. Click below or close the black console window.</p>
@@ -321,6 +374,7 @@ function go(id){
   $$("section").forEach(s => s.classList.toggle("active", s.id===id));
   $$("nav button").forEach(b => b.classList.toggle("active", b.dataset.go===id));
   if(id==="media") renderMediaRows();
+  if(id==="reconcile" || id==="templates") refresh();
   window.scrollTo({top:0});
 }
 document.addEventListener("click", e => { const b=e.target.closest("[data-go]"); if(b) go(b.dataset.go); });
@@ -347,7 +401,7 @@ function resetResults(){ ["#profResult","#runResult"].forEach(s=>$(s).hidden=tru
 /* ---------- state ---------- */
 async function refresh(){
   state = await api(`/api/state?project=${encodeURIComponent(project)}`);
-  renderFiles(); renderMapping(); renderMediaRows();
+  renderFiles(); renderMapping(); renderMediaRows(); renderTemplates();
   $("nav [data-go=files]").classList.toggle("done", state.files.length>0);
   $("nav [data-go=mapping]").classList.toggle("done", !!state.mapping);
 }
@@ -400,7 +454,7 @@ drop.addEventListener("drop", async e => {
   for(const it of items) await walk(it, "");
   uploadAll(out);
 });
-$("#loadDemo").onclick = async () => { await post("/api/samples"); toast("Demo data and demo mapping added"); refresh(); };
+$("#loadDemo").onclick = async () => { await post("/api/samples"); toast("Demo SAP extracts and SF templates added (made-up people)"); refresh(); };
 
 /* ---------- jobs ---------- */
 async function runJob(kind, body, {prog, log, msg, btn}){
@@ -496,12 +550,19 @@ $("#runAll").onclick = async () => {
   $("#loadFiles").innerHTML = r.load_files.map(p => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)">
     <span>${/_REJECTED\.csv$/.test(p) ? '<span class="badge no">held back</span> ' : '<span class="badge ok">load</span> '}${esc(p.split("/").pop())}</span>
     <a href="/api/download?project=${encodeURIComponent(project)}&path=${encodeURIComponent(p)}">Download</a></div>`).join("") || '<div class="empty">No files written</div>';
+  const cov = r.coverage || [];
+  $("#covRows").innerHTML = cov.map(c => `<tr><td>${esc(c.entity)}</td><td class="num">${esc(c.population)}</td><td class="num">${esc(c.in_output)}</td>
+    <td class="num">${esc(c.held_back_with_errors)}</td><td class="num">${esc(c.missing)}</td><td class="num">${esc(c.not_in_population)}</td>
+    <td class="num">${+c["coverage_%"] >= 100 ? '<span class="badge ok">100</span>' : `<span class="badge no">${esc(c["coverage_%"])}</span>`}</td>
+    <td class="small muted">${esc(c.missing_sample)}</td></tr>`).join("") || '<tr><td colspan="8" class="empty">No population set (Settings.population_table)</td></tr>';
+  $("#packLink").innerHTML = r.load_pack ? dl(r.load_pack, "Download load pack (zip)") : "";
   $("#issueCount").textContent = `(showing ${r.issues.length})`;
   $("#runIssues").innerHTML = r.issues.length ? r.issues.map(i => `<tr><td class="sev-${esc(i.severity)}">${esc(i.severity)}</td><td>${esc(i.entity)}</td>
-    <td>${esc(i.field)}</td><td>${esc(i.key)}</td><td>${esc(i.message)}</td><td class="muted">${esc(i.value)}</td>
+    <td>${esc(i.field)}</td><td>${esc(i.key)}</td><td>${esc(i.message)}</td><td class="muted">${esc(mask(i.field, i.value))}</td>
     <td class="small muted">${esc((i.source_file||"").split(/[\\/]/).pop())}${i.source_row ? " · row "+esc(i.source_row) : ""}</td></tr>`).join("")
     : `<tr><td colspan="7" class="empty">No issues, everything is ready to load 🎉</td></tr>`;
   $("#runResult").hidden = false;
+  refresh();
 };
 
 /* ---------- media ---------- */
@@ -533,6 +594,73 @@ $("#restoreInput").onchange = async e => {
     $("#restMsg").innerHTML = `<div class="alert ${ok===r.items.length?"ok":"err"}">${ok} of ${r.items.length} files restored and verified.</div>
       <div class="row" style="margin-top:10px">${dl(r.folder,"Download restored files (zip)")}</div>`;
   } catch(err){ /* shown by runJob */ }
+};
+
+/* ---------- masking ---------- */
+const PII = /nik|national|account|birth|ktp|npwp|phone|iban|passport|document-number/i;
+function mask(field, v){
+  v = String(v ?? ""); if(!v || $("#showPii")?.checked) return v;
+  if(PII.test(field||"") || /^\d{12,}$/.test(v.trim())) return v.length > 4 ? v.slice(0,2) + "•".repeat(Math.max(3, v.length-4)) + v.slice(-2) : "••••";
+  return v;
+}
+
+/* ---------- templates ---------- */
+function renderTemplates(){
+  const T = state.templates || [];
+  $("#tplCount").textContent = T.length ? `(${T.length})` : "";
+  $("#tplRows").innerHTML = T.length ? T.map(t => `<tr><td>${esc(t.file)}</td><td>${t.done_file ? '<span class="badge info">Done file</span> ' : ''}<b>${esc(t.kind)}</b></td>
+    <td class="num">${esc(t.fields ?? "")}</td><td class="num">${esc(t.repeated_ids ?? "")}</td><td class="num">${esc(t.picklists ?? "")}</td>
+    <td class="num">${esc(t.example_rows ?? "")}</td><td class="num">${esc(t.data_rows ?? "")}</td>
+    <td style="text-align:right"><button class="btn ghost" data-deltpl="${esc(t.file)}">Remove</button></td></tr>`).join("")
+    : `<tr><td colspan="8" class="empty">No templates yet. Add the client's SF templates.</td></tr>`;
+  $("nav [data-go=templates]").classList.toggle("done", T.length > 0);
+  const dones = T.filter(t => t.done_file || +t.data_rows > 0).map(t => "templates/" + t.file);
+  $("#doneSel").innerHTML = dones.map(d => `<option>${esc(d)}</option>`).join("");
+  $("#outSel").innerHTML = (state.outputs || []).map(o => `<option>${esc(o)}</option>`).join("");
+  pickMatchingOutput();
+}
+function pickMatchingOutput(){
+  const m = ($("#doneSel").value.split("/").pop() || "").match(/^(?:done[-_ ]*)?(\d+[a-z]?)/i);
+  if(!m) return;
+  const hit = [...$("#outSel").options].find(o => o.value.split("/").pop().startsWith(m[1]));
+  if(hit) $("#outSel").value = hit.value;
+}
+$("#doneSel").onchange = pickMatchingOutput;
+$("#tplRows").onclick = async e => { const b = e.target.closest("[data-deltpl]"); if(!b) return;
+  await post("/api/delete", {path:b.dataset.deltpl, area:"templates"}); refresh(); };
+$("#pickTemplates").onclick = () => $("#templateInput").click();
+$("#templateInput").onchange = async e => {
+  const files = [...e.target.files]; e.target.value = ""; if(!files.length) return;
+  $("#tplProg").classList.add("show"); let i = 0;
+  for(const f of files){ i++; $("#tplText").textContent = `Uploading ${i} of ${files.length}: ${f.name}`;
+    await api(`/api/upload?project=${encodeURIComponent(project)}&area=templates&path=${encodeURIComponent(f.name)}`, {method:"PUT", body:f}); }
+  $("#tplProg").classList.remove("show"); toast(`${files.length} template(s) added`); refresh();
+};
+$("#makeFromTpl").onclick = async () => {
+  const r = await runJob("init-templates", {}, {prog:"#mapTplProg", msg:"#mapTplMsg", btn:$("#makeFromTpl")}).catch(()=>null);
+  if(!r) return;
+  $("#tplLinks").innerHTML = dl(r.mapping, "Download mapping") + `<button class="btn" id="useTplMap">Use as is</button>`;
+  $("#useTplMap").onclick = async () => { await post("/api/use-starter"); toast("Mapping is now active"); refresh(); };
+  $("#tplEnt").innerHTML = r.entities.map(e => `<tr><td>${esc(e.entity)}</td><td>${e.enabled==="Y" ? '<span class="badge ok">on</span>' : '<span class="badge warn">off</span>'}</td>
+    <td>${esc(e.kind)}</td><td>${esc(e.record_mode)}</td><td class="small muted">${esc(e.notes)}</td></tr>`).join("");
+  $("#tplEntWrap").hidden = false;
+  alertBox("#mapTplMsg","ok","Mapping created from the templates. Download it to review (FieldMap notes, Decisions), or click Use as is.");
+  refresh();
+};
+
+/* ---------- reconcile ---------- */
+$("#runCompare").onclick = async () => {
+  if(!$("#doneSel").value || !$("#outSel").value){ alertBox("#cmpMsg","info","Add a Done file in step 2 and run the migration first (step 5)."); return; }
+  const r = await runJob("compare", {done:$("#doneSel").value, output:$("#outSel").value}, {prog:"#cmpProg", msg:"#cmpMsg", btn:$("#runCompare")}).catch(()=>null);
+  if(!r) return;
+  alertBox("#cmpMsg","ok",`Matched ${r.matched_rows} rows on '${r.key}'. ${r.only_in_done} only in the Done file, ${r.only_in_tool} only in the tool output. ${r.fields_with_differences} fields have differences.`);
+  $("#cmpLink").innerHTML = dl(r.report, "Download comparison report");
+  const bf = r.by_field.filter(b => +b.same || +b.different || +b.only_in_done);
+  $("#cmpFields").innerHTML = bf.map(b => `<tr><td>${esc(b.field)}</td><td class="num">${esc(b.same)}</td><td class="num">${+b.different ? `<span class="sev-ERROR">${b.different}</span>` : 0}</td>
+    <td class="num">${esc(b.only_in_done)}</td><td class="num">${esc(b.only_in_tool)}</td><td class="num">${esc(b["match_%"])}</td></tr>`).join("");
+  $("#cmpDiffs").innerHTML = r.differences.map(d => `<tr><td>${esc(d.key)}</td><td>${esc(d.field)}</td><td>${esc(mask(d.field, d.done_value))}</td>
+    <td>${esc(mask(d.field, d.tool_value))}</td><td class="small muted">${esc(d.type)}</td></tr>`).join("") || '<tr><td colspan="5" class="empty">No differences</td></tr>';
+  $("#cmpResult").hidden = false;
 };
 
 /* ---------- quit ---------- */

@@ -537,6 +537,10 @@ def map_(v, ctx, name, strict=True, keep_unmapped=True):
     key = _norm(v)
     if key in table:
         return table[key]
+    if key.isdigit():  # SAP codes: '5' and '05' are the same code
+        for k, target in table.items():
+            if k.isdigit() and k.lstrip("0") == key.lstrip("0"):
+                return target
     for pattern, target in table.items():  # wildcard support e.g. 'staff*'
         if any(ch in pattern for ch in "*?[") and pattern != "*" and fnmatch.fnmatch(key, pattern):
             return target

@@ -89,6 +89,19 @@ def dump_tables(tables, path: str) -> str:
     return path
 
 
+def init_from_templates(paths: List[str], template_dir: str, out_path: str,
+                        template_dir_setting: Optional[str] = None, options: Optional[dict] = None) -> str:
+    """Mapping workbook generated from the client's SF templates + SAP ECC sources (preset 'ecc')."""
+    from .presets.ecc import build_from_templates
+    _, tables, _, _ = load_sources(list(paths) + [template_dir], options or {})
+    return build_from_templates(tables, template_dir, out_path, template_dir_setting)
+
+
+def compare_done(done_path: str, output_path: str, out_xlsx: str, key: Optional[str] = None) -> dict:
+    from .compare import write_compare_report
+    return write_compare_report(done_path, output_path, out_xlsx, key)
+
+
 def init_mapping(paths: List[str], out_path: str, options: Optional[dict] = None,
                  entities: Optional[List[str]] = None) -> str:
     _, tables, _, _ = load_sources(paths, options or {})
@@ -118,6 +131,62 @@ def cascade_rejections(results, issues, parent: str):
                              source_file=row["_source_file"], source_sheet=row["_source_sheet"],
                              source_row=row["_source_row"], rule="cascade", row_id=row[ROW_ID]))
     return out
+
+
+def coverage_report(results, issues):
+    """Per employee entity: who from the population is missing, who is extra, who was held back."""
+    from .cleaner import ROW_ID
+    from .models import SEVERITY_ERROR
+    rows, detail = [], []
+    for name, r in results.items():
+        pop = getattr(r, "population", None)
+        if not pop or not r.entity.population or r.df.empty or r.entity.key_field not in r.df.columns:
+            continue
+        bad = {int(i.row_id) for i in issues if i.entity == name and i.severity == SEVERITY_ERROR and i.row_id is not None}
+        keys = r.df[r.entity.key_field].astype(str).str.strip()
+        held = set(keys[r.df[ROW_ID].astype(int).isin(bad)])
+        present = set(keys)
+        expected = pop.keys
+        missing = sorted(expected - present)
+        extra = sorted(present - expected)
+        rows.append({"entity": name, "population": len(expected), "in_output": len(present & expected),
+                     "held_back_with_errors": len(held & expected), "missing": len(missing), "not_in_population": len(extra),
+                     "coverage_%": round(100 * len((present & expected) - held) / max(1, len(expected)), 1),
+                     "missing_sample": ", ".join(missing[:15])})
+        detail += [{"entity": name, "key": k, "status": pop.status(k), "problem": "missing from this entity"} for k in missing]
+        detail += [{"entity": name, "key": k, "status": "", "problem": "not in the population"} for k in extra]
+    return pd.DataFrame(rows), pd.DataFrame(detail, columns=["entity", "key", "status", "problem"])
+
+
+def make_load_pack(out_dir, cfg, results, exports, summary, decisions) -> str:
+    """One zip with the load files numbered in load order + a pre-load checklist."""
+    import zipfile
+    order = {e.name: (e.load_order or "Z", i) for i, e in enumerate(cfg.entities)}
+    items = []
+    for res, ex in zip(results.values(), exports):
+        for f in ex.get("output_files", []):
+            if not f.endswith("_REJECTED.csv"):
+                items.append((order.get(res.entity.name, ("Z", 999)), res.entity.name, f))
+    items.sort()
+    path = os.path.join(out_dir, "load_pack.zip")
+    lines = ["SF MIGRATION LOAD PACK", "=" * 60, "Load the files in this order. Foundation objects (F) before employees (E).", ""]
+    by_name = {s["entity"]: s for s in summary}
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, (_, ent, f) in enumerate(items, start=1):
+            arc = f"{n:02d}_{os.path.basename(f)}"
+            z.write(f, arc)
+            s = by_name.get(ent, {})
+            lines.append(f"[ ] {arc:60} rows={s.get('rows_written', '')}  held back={s.get('rows_rejected', '')}  "
+                         f"errors={s.get('errors', '')}  ready={s.get('ready_to_load', '')}")
+        if decisions is not None and not decisions.empty:
+            st = next((c for c in decisions.columns if c.lower() == "status"), None)
+            open_d = decisions[decisions[st].astype(str).str.upper().str.startswith("PENDING")] if st else decisions
+            if len(open_d):
+                lines += ["", "OPEN DECISIONS (resolve before the production load):"]
+                lines += ["  - " + " | ".join(str(v) for v in r.values() if str(v).strip()) for r in open_d.to_dict("records")]
+        lines += ["", "Full details: run_report.xlsx (Summary, Coverage, DataIssueLog)."]
+        z.writestr("00_CHECKLIST.txt", "\r\n".join(lines))
+    return path
 
 
 def run(paths: List[str], mapping_path: str, out_base: Optional[str] = None,
@@ -166,9 +235,13 @@ def run(paths: List[str], mapping_path: str, out_base: Optional[str] = None,
         })
     changes = pd.DataFrame([c.as_dict() for c in (ch for r in results.values() for ch in r.changes)])
     overview, _ = profile_tables(tables)
+    coverage, coverage_missing = coverage_report(results, issues)
+    decisions = pd.DataFrame(cfg.decisions)
+    out["load_pack"] = make_load_pack(out_dir, cfg, results, exports, summary, decisions)
     out["report"] = write_run_report(os.path.join(out_dir, "run_report.xlsx"), pd.DataFrame(summary), sev,
                                      changes, read_errors, file_manifest(files), overview,
-                                     int(cfg.settings.get("max_change_rows_in_excel", 200000) or 200000))
+                                     int(cfg.settings.get("max_change_rows_in_excel", 200000) or 200000),
+                                     coverage, coverage_missing, decisions)
     out["load_dir"] = load_dir
     for s in summary:
         log.info("%-22s written=%-6s rejected=%-6s errors=%-6s warnings=%-6s ready=%s", s["entity"],

@@ -27,6 +27,45 @@ Select files ─► Read (any format) ─► Profile ─► Group & Map ─► C
 
 macOS/Linux: `python3 -m sfmig.webapp`
 
+## 0b. Recommended workflow (v0.3): client SF templates + SAP ECC extracts
+1. **Source files**: add the SAP ECC extracts (IT0000 actions, IT0001 org assignment, IT0002 personal data,
+   IT0008 pay, IT0105 communication, IT0021 family, cost centers, positions…). Active and terminated files can be mixed.
+2. **SF templates**: add the client's SF import templates (.xlsx), plus filled foundation files (Company,
+   Directorate, Division, Department, Section, Job Code, Position) and any hand-filled "Done" files.
+3. **Mapping → Create mapping from templates**: one entity per template, built automatically:
+   - SAP tables recognised by their columns; employees joined by *Personnel number* and *date*.
+   - `record_mode`: **current** (valid on `Settings.as_of_date`) or **first** (hire record, for Job Info HIRE).
+   - Population = the active list (`Settings.population_table`); terminated employees are excluded until
+     `include_terminated` = TRUE.
+   - Derivations pre-filled, e.g. event reason = action + reason, rank → time profile / recording profile / time group
+     (from the template's own lookup sheets), org unit → section / department / division / directorate
+     (`OrgLevels` sheet), manager = holder of the nearest filled parent position, SAP codes → SF codes (`ValueMaps`).
+   - `FieldMap.picklist` links each column to a code list in the template; values are checked and safe fixes are
+     applied automatically (5 → 05, a label → its code), everything else becomes an ERROR with a "did you mean".
+   - `Checks`: foundation integrity (parents exist, no position loops) and Job Info → foundation references.
+   - `Decisions`: open questions for the client, printed in the run report and the load-pack checklist.
+   - Entities waiting for data (addresses, IDs, bank…) are created but switched off, with a note.
+4. **Clean & export**: CSV files in the **exact column layout of each template** (repeated IDs such as EMAIL/EMAIL
+   kept, helper columns dropped), `run_report.xlsx` with **Coverage** (who is missing from which file), and
+   `load_pack.zip`: files numbered in load order (foundation first) + `00_CHECKLIST.txt`.
+5. **Reconcile**: compare a "Done" file with the tool's output, cell by cell (`python -m sfmig compare`).
+
+Personal data (NIK, birth dates, account numbers…) is masked on screen by default; files keep full values.
+
+Command line equivalents:
+```
+python -m sfmig init-from-templates <source folder> --templates <templates folder> --out mapping.xlsx
+python -m sfmig run --mapping mapping.xlsx <source folder> <templates folder>
+python -m sfmig compare Done-04b.xlsx output/run_.../sf_load_files/04b_....csv --out compare.xlsx
+```
+Try it with made-up data: `python samples/make_sap_samples.py`, or **Load demo data** in the app.
+
+New mapping sheets in v0.3: **Joins** (entity, alias, sources, key_columns, match current|first|latest|asof,
+as_of, row_filter), **OrgLevels** (level, sources, code_column, parent_column, name_column), **Decisions**,
+**CodeLists** (SAP code descriptions found in the extracts). New Entities columns: `template`, `record_mode`,
+`key_columns`, `start_column`, `end_column`, `population`, `load_order`, `notes`. New FieldMap column: `picklist`.
+New rules: `country_iso3`, `email_type`, `dependent_id`, `years_since`, `org_level`, `position_manager`, `username`.
+
 ## 1. Install (once, for command-line use)
 
 ```bash
@@ -150,7 +189,7 @@ def read_abc(path, options): ...  # return [SourceTable(...)]
 ```bash
 python samples/make_samples.py                     # messy Indonesian HR dummy data + demo mapping
 python -m sfmig run --mapping samples/mapping_demo.xlsx samples/source
-python -m pytest -q tests                          # 34 tests
+python -m pytest -q tests                          # 48 tests
 ```
 The dummy data deliberately includes: title rows above the header, a duplicate row, a TOTAL footer, NBSP characters,
 names with titles, a single-word name, mixed date formats (including an Excel serial and Indonesian month names),
@@ -171,6 +210,12 @@ sfmig/
   exporter.py   template-ordered CSV, split, rejected rows
   reports.py    profile and run reports
   pipeline.py   high-level operations;  cli.py  command line + menu
+  templates.py  client SF templates: field IDs, repeated columns, picklist sheets, example rows
+  sap.py        SAP helpers: current/first/latest records, population, time-slice joins
+  orgtree.py    org hierarchy walking (section -> department -> division -> directorate)
+  compare.py    'Done' file vs tool output, cell by cell
+  presets/ecc.py  mapping generator from SF templates + SAP ECC extracts
+  rules/sap_rules.py  country_iso3, email_type, dependent_id, years_since, org_level, position_manager
   desktop/      PySide6 desktop app (app.py)
   webapp/       local browser interface (server.py, static/index.html) - standard library only
 custom_rules/   your rules     templates/  tenant import templates     samples/  dummy data

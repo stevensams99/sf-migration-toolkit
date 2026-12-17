@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import sys
 import time
@@ -153,6 +154,19 @@ def fill_table(t: QTableWidget, rows: list[list], colors: dict | None = None) ->
     for c in range(t.columnCount()):
         t.setColumnWidth(c, min(t.columnWidth(c) + 16, 380))
     t.resizeRowsToContents()
+
+
+_PII_FIELD = re.compile(r"nik|national|account|birth|ktp|npwp|phone|iban|passport|document-number", re.I)
+
+
+def mask(field: str, value, on: bool = True) -> str:
+    """Hide personal data on screen (reports keep full values)."""
+    v = "" if value is None else str(value)
+    if not on or not v:
+        return v
+    if _PII_FIELD.search(field or "") or re.fullmatch(r"\d{12,}", v.strip()):
+        return (v[:2] + "•" * max(3, len(v) - 4) + v[-2:]) if len(v) > 4 else "••••"
+    return v
 
 
 def alert(kind: str, text: str) -> QLabel:
@@ -361,7 +375,7 @@ class FilesPage(Page):
         head.addStretch(1)
         head.addWidget(button("Remove selected", "", self.remove_selected))
         head.addWidget(button("Remove all", "danger", self.remove_all))
-        head.addWidget(button("Next: Analyse data", "primary", lambda: win.go(1)))
+        head.addWidget(button("Next: SF templates", "primary", lambda: win.go(1)))
         l2.addLayout(head)
         self.table = make_table(["File", "Size", "Added"], numeric={1})
         self.table.setMinimumHeight(280)
@@ -401,11 +415,8 @@ class FilesPage(Page):
             self.add_paths([d])
 
     def load_demo(self):
-        shutil.copytree(os.path.join(core.SAMPLES, "source"), os.path.join(self.pdir, "input"), dirs_exist_ok=True)
-        demo = os.path.join(core.SAMPLES, "mapping_demo.xlsx")
-        if os.path.exists(demo):
-            core._install_demo_mapping(demo, os.path.join(self.pdir, "mapping", "mapping.xlsx"))
-        self.win.toast("Demo data and demo mapping added")
+        core.load_demo(self.pdir)
+        self.win.toast("Demo SAP extracts and SF templates added (made-up people)")
         self.win.refresh_all()
 
     def remove_selected(self):
@@ -501,7 +512,7 @@ class AnalysePage(Page):
             self.task.set_message("err", "Some files could not be read:\n" +
                                   "\n".join(f"• {e['file']}: {e['error']}" for e in r["read_errors"]))
         self.result.show()
-        self.win.mark_done(1)
+        self.win.mark_done(2)
 
 
 class MappingPage(Page):
@@ -518,7 +529,24 @@ class MappingPage(Page):
         l0.addLayout(row0)
         self.lay.addWidget(c0)
 
-        c1, l1 = card("A. Create a starter mapping from your files")
+        ct, lt = card("A. Create the mapping from the client's SF templates (recommended)")
+        lt.addWidget(label("Builds one entity per template (step 2), with SAP sources joined by personnel number, "
+                           "record selection (current / hire), code lists from the templates, org hierarchy and "
+                           "manager derivation. Entities still waiting for data are created but switched off.", "muted"))
+        rowt = QHBoxLayout()
+        self.tpl_btn = button("Create mapping from templates", "primary", self.make_from_templates)
+        rowt.addWidget(self.tpl_btn)
+        rowt.addStretch(1)
+        lt.addLayout(rowt)
+        self.tpl_task = TaskPanel()
+        self.tpl_task.toggle.hide()
+        lt.addWidget(self.tpl_task)
+        self.tpl_table = make_table(["Entity", "On", "Type", "Record", "Notes"])
+        self.tpl_table.hide()
+        lt.addWidget(self.tpl_table)
+        self.lay.addWidget(ct)
+
+        c1, l1 = card("C. Generic starter mapping (no client templates)")
         l1.addWidget(label("Source columns are suggested automatically. English and Bahasa Indonesia column names are recognised.", "muted"))
         grid = QGridLayout()
         self.checks = []
@@ -549,7 +577,7 @@ class MappingPage(Page):
                            "ValueMaps (SF codes).\n3. Save it, then choose it here. It is checked right away.", "muted"))
         row2 = QHBoxLayout()
         row2.addWidget(button("Choose mapping workbook", "primary", self.choose))
-        row2.addWidget(button("Next: Clean && export", "", lambda: win.go(3)))
+        row2.addWidget(button("Next: Clean && export", "", lambda: win.go(4)))
         row2.addStretch(1)
         l2.addLayout(row2)
         self.msg_box = QVBoxLayout()
@@ -568,7 +596,18 @@ class MappingPage(Page):
         starter = os.path.join(self.pdir, "mapping", "mapping_starter.xlsx")
         self.open_starter.setVisible(os.path.exists(starter))
         self.use_starter.setVisible(os.path.exists(starter))
-        self.win.mark_done(2, bool(mp))
+        self.win.mark_done(3, bool(mp))
+
+    def make_from_templates(self):
+        def done(r):
+            fill_table(self.tpl_table, [[e["entity"], e["enabled"], e["kind"], e["record_mode"], e["notes"]]
+                                        for e in r["entities"]],
+                       {(i, 1): "#1a7f4b" if e["enabled"] == "Y" else "#9a6200" for i, e in enumerate(r["entities"])})
+            self.tpl_table.show()
+            self.tpl_task.set_message("ok", "Mapping created from the templates. Open the starter in Excel to review "
+                                            "(FieldMap.notes, Decisions), or click 'Use as is'.")
+            self.refresh()
+        self.win.start(lambda: core.task_init_templates(self.pdir, {}), self.tpl_task, self.tpl_btn, done)
 
     def open_mapping(self):
         mp = core.active_mapping(self.pdir)
@@ -664,6 +703,19 @@ class RunPage(Page):
         sh.setSectionResizeMode(0, QHeaderView.Stretch)
         l1.addWidget(self.summary)
         rl.addWidget(c1)
+        cc, lc = card()
+        hc = QHBoxLayout()
+        hc.addWidget(label("Coverage: is every employee in every file?", "cardTitle", wrap=False))
+        hc.addStretch(1)
+        self._pack = ""
+        self.open_pack = button("Open load pack (zip)", "", lambda: open_path(self._pack) if self._pack else None)
+        hc.addWidget(self.open_pack)
+        lc.addLayout(hc)
+        self.coverage = make_table(["Entity", "Population", "In output", "Held back", "Missing", "Not in population",
+                                    "Coverage %", "Missing (sample)"], {1, 2, 3, 4, 5, 6})
+        self.coverage.setMinimumHeight(220)
+        lc.addWidget(self.coverage)
+        rl.addWidget(cc)
         c2, l2 = card()
         self.issue_title = label("Data issues to resolve", "cardTitle")
         l2.addWidget(self.issue_title)
@@ -722,15 +774,177 @@ class RunPage(Page):
         sev_color = {"ERROR": "#b42318", "WARNING": "#9a6200", "INFO": ACCENT}
         iss = r["issues"]
         self.issue_title.setText(f"Data issues to resolve (showing {len(iss)})")
-        fill_table(self.issues, [[i["severity"], i["entity"], i["field"], i["key"], i["message"], i["value"],
+        cov = r.get("coverage") or []
+        fill_table(self.coverage, [[c["entity"], c["population"], c["in_output"], c["held_back_with_errors"],
+                                    c["missing"], c["not_in_population"], c["coverage_%"], c.get("missing_sample", "")]
+                                   for c in cov],
+                   {(n, 6): "#1a7f4b" if float(c["coverage_%"] or 0) >= 100 else "#b42318" for n, c in enumerate(cov)})
+        self._pack = os.path.join(self.pdir, r["load_pack"]) if r.get("load_pack") else ""
+        self.open_pack.setEnabled(bool(self._pack))
+        pii = not self.win.show_pii
+        fill_table(self.issues, [[i["severity"], i["entity"], i["field"], i["key"], i["message"],
+                                  mask(i["field"], i["value"], pii),
                                   f"{os.path.basename(str(i.get('source_file') or ''))}"
                                   f"{' · row ' + str(i['source_row']) if i.get('source_row') else ''}"] for i in iss],
                    {(n, 0): sev_color.get(i["severity"], "#1d2330") for n, i in enumerate(iss)})
         self._report_path = os.path.join(self.pdir, r["report"])
         self._load_dir = os.path.join(self.pdir, r["load_dir"])
         self.result.show()
-        self.win.mark_done(3)
+        self.win.mark_done(4)
         self.win.toast(f"Run finished: {ready} of {len(S)} SF files ready to load")
+
+
+class TemplatesPage(Page):
+    def __init__(self, win):
+        super().__init__(win, "SF templates",
+                         "Add the client's SuccessFactors import templates (.xlsx): employee templates (Basic Info, "
+                         "Job Info…) and filled foundation files (Company, Division, Position…). The output will "
+                         "follow their exact columns, and values are checked against their code lists. "
+                         "'Done' files (filled by hand) are used for comparison in Reconcile.")
+        c, l = card()
+        drop = DropArea(self.add_paths)
+        dl = QVBoxLayout(drop)
+        dl.setAlignment(Qt.AlignCenter)
+        t = label("Drop SF template files here", "cardTitle")
+        t.setAlignment(Qt.AlignCenter)
+        dl.addWidget(t)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(button("Choose template files", "primary", self.pick))
+        row.addWidget(button("Remove selected", "", self.remove_selected))
+        row.addWidget(button("Open folder", "ghost", lambda: open_path(os.path.join(self.pdir, "templates"))))
+        row.addStretch(1)
+        dl.addLayout(row)
+        l.addWidget(drop)
+        self.lay.addWidget(c)
+        c2, l2 = card()
+        h = QHBoxLayout()
+        self.count = label("Templates", "cardTitle", wrap=False)
+        h.addWidget(self.count)
+        h.addStretch(1)
+        h.addWidget(button("Next: Analyse data", "primary", lambda: win.go(2)))
+        l2.addLayout(h)
+        self.table = make_table(["File", "Recognised as", "Fields", "Repeated IDs", "Helper cols", "Code lists",
+                                 "Example rows", "Filled rows"], {2, 3, 4, 5, 6, 7})
+        self.table.setMinimumHeight(360)
+        l2.addWidget(self.table)
+        self.lay.addWidget(c2)
+        self.finish()
+
+    def refresh(self):
+        ts = core.list_templates(self.pdir)
+        self.count.setText(f"Templates ({len(ts)})")
+        fill_table(self.table, [[t["file"], ("Done file · " if t.get("done_file") else "") + t["kind"],
+                                 t.get("fields", ""), t.get("repeated_ids", ""), t.get("helper_columns", ""),
+                                 t.get("picklists", ""), t.get("example_rows", ""), t.get("data_rows", "")] for t in ts],
+                   {(i, 1): "#b42318" if t["kind"] in ("other", "unreadable") else "#1d2330" for i, t in enumerate(ts)})
+        self.win.mark_done(1, bool(ts))
+
+    def add_paths(self, paths):
+        n = 0
+        for p in paths:
+            files = [os.path.join(r, f) for r, _, fs in os.walk(p) for f in fs] if os.path.isdir(p) else [p]
+            for f in files:
+                if f.lower().endswith((".xlsx", ".xlsm", ".csv")) and not os.path.basename(f).startswith("~$"):
+                    shutil.copy2(f, os.path.join(self.pdir, "templates", os.path.basename(f)))
+                    n += 1
+        self.win.toast(f"{n} template(s) added")
+        self.refresh()
+
+    def pick(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Choose SF template files", "", "Excel / CSV (*.xlsx *.xlsm *.csv)")
+        if paths:
+            self.add_paths(paths)
+
+    def remove_selected(self):
+        for r in sorted({i.row() for i in self.table.selectedIndexes()}):
+            p = core.inside(os.path.join(self.pdir, "templates"), self.table.item(r, 0).text())
+            if os.path.isfile(p):
+                os.remove(p)
+        self.refresh()
+
+
+class ReconcilePage(Page):
+    def __init__(self, win):
+        super().__init__(win, "Reconcile",
+                         "Compare a template your team filled by hand ('Done' file) with the tool's output, cell by "
+                         "cell, matched on the employee ID. It shows where the manual work and the tool disagree, so "
+                         "you can find errors in either.")
+        c, l = card()
+        g = QGridLayout()
+        g.addWidget(QLabel("Done file"), 0, 0)
+        self.done = QComboBox()
+        self.done.setMinimumWidth(420)
+        g.addWidget(self.done, 0, 1)
+        g.addWidget(QLabel("Tool output (latest run)"), 1, 0)
+        self.output = QComboBox()
+        self.output.setMinimumWidth(420)
+        g.addWidget(self.output, 1, 1)
+        g.setColumnStretch(1, 1)
+        l.addLayout(g)
+        row = QHBoxLayout()
+        self.btn = button("Compare", "primary", self.run)
+        row.addWidget(self.btn)
+        self._report = ""
+        self.open_btn = button("Open comparison report", "", lambda: open_path(self._report) if self._report else None)
+        self.open_btn.setEnabled(False)
+        row.addWidget(self.open_btn)
+        row.addStretch(1)
+        l.addLayout(row)
+        self.task = TaskPanel()
+        self.task.toggle.hide()
+        l.addWidget(self.task)
+        self.lay.addWidget(c)
+        c2, l2 = card("By field")
+        self.by_field = make_table(["Field", "Same", "Different", "Only in Done", "Only in tool", "Match %"], {1, 2, 3, 4, 5})
+        self.by_field.setMinimumHeight(260)
+        l2.addWidget(self.by_field)
+        self.lay.addWidget(c2)
+        c3, l3 = card("Differences (first 300)")
+        self.diffs = make_table(["Key", "Field", "Done value", "Tool value", "Type"])
+        self.diffs.setMinimumHeight(300)
+        l3.addWidget(self.diffs)
+        self.lay.addWidget(c3)
+        self.finish()
+
+    def refresh(self):
+        tdir = os.path.join(self.pdir, "templates")
+        done = [f"templates/{t['file']}" for t in core.list_templates(self.pdir) if t.get("done_file") or t.get("data_rows")]
+        outs = core.last_run_outputs(self.pdir)
+        for box, items in ((self.done, done), (self.output, outs)):
+            cur = box.currentText()
+            box.clear()
+            box.addItems(items)
+            if cur in items:
+                box.setCurrentText(cur)
+        # pre-select the output with the same template number as the Done file
+        if done and outs:
+            num = re.match(r"(?:done[-_ ]*)?(\d+[a-z]?)", os.path.basename(self.done.currentText()), re.I)
+            if num:
+                hit = next((o for o in outs if os.path.basename(o).startswith(num.group(1))), None)
+                if hit:
+                    self.output.setCurrentText(hit)
+
+    def run(self):
+        if not self.done.currentText() or not self.output.currentText():
+            self.task.set_message("info", "Add a Done file in step 2 and run the migration first (step 5).")
+            return
+        opts = {"done": self.done.currentText(), "output": self.output.currentText()}
+
+        def done(r):
+            self._report = os.path.join(self.pdir, r["report"])
+            self.open_btn.setEnabled(True)
+            self.task.set_message("ok", f"Matched {r['matched_rows']} rows on '{r['key']}'. "
+                                        f"{r['only_in_done']} only in the Done file, {r['only_in_tool']} only in the tool "
+                                        f"output. {r['fields_with_differences']} fields have differences.")
+            bf = [b for b in r["by_field"] if str(b["same"]) != "0" or str(b["different"]) != "0" or str(b["only_in_done"]) != "0"]
+            fill_table(self.by_field, [[b["field"], b["same"], b["different"], b["only_in_done"], b["only_in_tool"],
+                                        b["match_%"]] for b in bf],
+                       {(i, 2): "#b42318" for i, b in enumerate(bf) if str(b["different"]) not in ("0", "")})
+            pii = not self.win.show_pii
+            fill_table(self.diffs, [[d["key"], d["field"], mask(d["field"], d["done_value"], pii),
+                                     mask(d["field"], d["tool_value"], pii), d["type"]] for d in r["differences"]])
+        self.win.start(lambda: core.task_compare(self.pdir, opts), self.task, self.btn, done)
 
 
 class MediaPage(Page):
@@ -837,13 +1051,22 @@ class HelpPage(Page):
         super().__init__(win, "How it works", "Four steps from the client's raw files to SuccessFactors import files.")
         c, l = card()
         l.addWidget(label(
-            "1.  Source files: add everything the client sent. Mixed formats are fine.\n"
-            "2.  Analyse data: review the problems found before writing any rules.\n"
-            "3.  Mapping: create the starter workbook, adjust it in Excel, then choose it.\n"
-            "4.  Clean & export: open the SF import files and run_report.xlsx for the client.\n\n"
+            "1.  Source files: add the client's extracts (SAP ECC infotypes, Excel, CSV…).\n"
+            "2.  SF templates: add the client's SF import templates and filled foundation files.\n"
+            "3.  Analyse data: review the problems found before writing any rules.\n"
+            "4.  Mapping: create it from the templates, review it in Excel, then use it.\n"
+            "5.  Clean & export: SF import files, run_report.xlsx (coverage, issues) and a numbered load pack.\n"
+            "6.  Reconcile: compare your team's 'Done' files with the tool's output.\n\n"
             "When the client sends corrected files, replace them in step 1 and run again. Every run is kept in "
             "its own dated folder.\n\nTry it first with \"Load demo data\" in step 1."))
         self.lay.addWidget(c)
+        cp, lp = card("Privacy on screen")
+        self.pii_box = QCheckBox("Show personal data on screen (NIK, birth dates, account numbers…)")
+        self.pii_box.toggled.connect(lambda v: setattr(win, "show_pii", v))
+        lp.addWidget(self.pii_box)
+        lp.addWidget(label("Off by default so screens can be shared in meetings. Reports and output files always "
+                           "contain the full values.", "muted"))
+        self.lay.addWidget(cp)
         c2, l2 = card("About")
         l2.addWidget(label(f"Version {__version__}\nProject folders: {core.WORK_ROOT}\n"
                            "Runs only on this computer. No data is uploaded anywhere.", "muted"))
@@ -853,8 +1076,8 @@ class HelpPage(Page):
 
 # ============================================================================ main window
 class MainWindow(QMainWindow):
-    STEPS = ["1   Source files", "2   Analyse data", "3   Mapping", "4   Clean & export", "⇄   Media ↔ Base64",
-             "?   How it works"]
+    STEPS = ["1   Source files", "2   SF templates", "3   Analyse data", "4   Mapping", "5   Clean & export",
+             "6   Reconcile", "⇄   Media ↔ Base64", "?   How it works"]
 
     def __init__(self):
         super().__init__()
@@ -901,7 +1124,9 @@ class MainWindow(QMainWindow):
         self.nav.currentRowChanged.connect(self._on_nav)
         body.addWidget(self.nav)
         self.stack = QStackedWidget()
-        self.pages = [FilesPage(self), AnalysePage(self), MappingPage(self), RunPage(self), MediaPage(self),
+        self.show_pii = False
+        self.pages = [FilesPage(self), TemplatesPage(self), AnalysePage(self), MappingPage(self), RunPage(self),
+                      ReconcilePage(self), MediaPage(self),
                       HelpPage(self)]
         for p in self.pages:
             self.stack.addWidget(p)
@@ -943,7 +1168,7 @@ class MainWindow(QMainWindow):
         for p in self.pages:
             if hasattr(p, "result"):
                 p.result.hide()
-        for i in range(4):
+        for i in range(6):
             self.mark_done(i, False)
         self.refresh_all()
         self.toast(f"Project: {name}")

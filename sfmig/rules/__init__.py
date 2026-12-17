@@ -74,6 +74,7 @@ class RuleContext:
     cache: Dict[Any, Any] = dc_field(default_factory=dict)    # shared per run
     issues: List[Tuple[str, str, str]] = dc_field(default_factory=list)  # (severity, message, rule)
     current_rule: str = ""
+    extras: Dict[str, Any] = dc_field(default_factory=dict)  # run-wide helpers: org tree, population...
 
     def flag(self, severity: str, message: str) -> None:
         self.issues.append((severity.upper(), message, self.current_rule))
@@ -183,3 +184,4 @@ def load_custom_rules(folder: Optional[str]) -> List[str]:
 
 # register built-in rules
 from . import builtin  # noqa: E402,F401
+from . import sap_rules  # noqa: E402,F401

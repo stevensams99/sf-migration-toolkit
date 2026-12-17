@@ -95,7 +95,8 @@ def write_profile_report(path: str, overview: pd.DataFrame, columns: pd.DataFram
 
 def write_run_report(path: str, summary: pd.DataFrame, issues: pd.DataFrame, changes: pd.DataFrame,
                      read_errors: List[dict], manifest: pd.DataFrame, overview: pd.DataFrame,
-                     max_change_rows: int = 200_000) -> str:
+                     max_change_rows: int = 200_000, coverage: pd.DataFrame = None,
+                     coverage_missing: pd.DataFrame = None, decisions: pd.DataFrame = None) -> str:
     out_dir = os.path.dirname(path)
     issue_cols = ["severity", "entity", "field", "key", "message", "value", "rule",
                   "source_file", "source_sheet", "source_row"]
@@ -109,7 +110,13 @@ def write_run_report(path: str, summary: pd.DataFrame, issues: pd.DataFrame, cha
                .reset_index().sort_values("n", ascending=False)) if not issues.empty else pd.DataFrame()
     with pd.ExcelWriter(path, engine="openpyxl") as xw:
         summary.to_excel(xw, sheet_name="Summary", index=False)
+        if coverage is not None and not coverage.empty:
+            coverage.to_excel(xw, sheet_name="Coverage", index=False)
+            if coverage_missing is not None and not coverage_missing.empty:
+                _safe_to_excel(xw, coverage_missing, "CoverageDetail", out_dir)
         by_type.to_excel(xw, sheet_name="IssueCounts", index=False)
+        if decisions is not None and not decisions.empty:
+            decisions.to_excel(xw, sheet_name="Decisions", index=False)
         _safe_to_excel(xw, client, "DataIssueLog", out_dir)
         _safe_to_excel(xw, issues, "AllIssues", out_dir)
         _safe_to_excel(xw, changes, "ChangeLog", out_dir, limit=max_change_rows)

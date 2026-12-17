@@ -49,23 +49,28 @@ def export_entity(res: EntityResult, cfg: MappingConfig, issues: List[Issue], ou
     if df.empty:
         return info
 
-    # column layout
+    # column layout: client template (.xlsx/.csv: row 1 IDs, row 2 labels, repeated IDs kept) or FieldMap order
     ids = [f.sf_field for f in fields]
     labels = [f.label or f.sf_field for f in fields]
+    keys = list(ids)
     if spec.template:
         tpath = spec.template if os.path.isabs(spec.template) else os.path.join(
             cfg.resolve(cfg.settings.get("template_dir", "templates")), spec.template)
         if os.path.exists(tpath):
-            t_ids, t_labels = read_template_header(tpath)
-            missing = [i for i in ids if i not in t_ids]
-            for m in missing:
+            from .templates import load_template
+            t = load_template(tpath)
+            mapped = set(ids)
+            for m in [i for i in ids if i not in t.keys]:
                 issues.append(Issue(SEVERITY_WARNING, spec.name, m,
                                     f"Field mapped but not in template {os.path.basename(tpath)} - not exported"))
-            ids, labels = t_ids, t_labels
+            keys = t.keys
+            ids = [c.field_id for c in t.columns]
+            labels = [c.label for c in t.columns]
             info["template"] = tpath
+            info["unmapped_template_fields"] = [k for k in keys if k not in mapped]
         else:
             issues.append(Issue(SEVERITY_ERROR, spec.name, "", f"Template not found: {tpath} - using FieldMap order"))
-    for c in ids:
+    for c in keys:
         if c not in df.columns:
             df[c] = ""
 
@@ -87,12 +92,12 @@ def export_entity(res: EntityResult, cfg: MappingConfig, issues: List[Issue], ou
         groups = [(str(k), g) for k, g in good.groupby(spec.split_by, sort=True)]
     for k, g in groups:
         path = os.path.join(out_dir, f"{base}{'_' + _safe(k) if k else ''}.csv")
-        _write_csv(path, header, g[ids], cfg)
+        _write_csv(path, header, g[keys], cfg)
         info["output_files"].append(path)
     info["rows_written"] = len(good)
 
     if not bad.empty:
-        rej = bad[ids + LINEAGE_COLS].copy()
+        rej = bad[keys + LINEAGE_COLS].copy()
         rej.insert(0, "ERRORS", [" | ".join(err_rows[int(r)]) for r in bad[ROW_ID]])
         path = os.path.join(out_dir, f"{base}_REJECTED.csv")
         rej.to_csv(path, index=False, encoding="utf-8-sig")
