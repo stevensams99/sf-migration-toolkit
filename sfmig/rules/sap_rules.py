@@ -53,7 +53,7 @@ def email_type(v, ctx, domains="", business="Business", personal="Personal"):
     return business if any(dom == d or dom.endswith("." + d) for d in doms) else personal
 
 
-@rule("dependent_id", "Person ID + running letter per person: 10800040 -> 10800040A, 10800040B ... "
+@rule("dependent_id", "Person ID + running letter per person: 90000001 -> 90000001A, 90000001B ... "
                       "(style=letter|number; in source order, so sort the source first)")
 def dependent_id(v, ctx, style="letter"):
     if is_blank(v):
